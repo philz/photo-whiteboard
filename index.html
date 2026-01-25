@@ -403,11 +403,52 @@
       saveLayout();
     }
 
+    // Find empty spot for new element
+    function findEmptySpot(width, height) {
+      const padding = 20;
+      const startX = 50;
+      const startY = 50;
+      const maxX = 2000;
+      const stepX = 50;
+      const stepY = 50;
+
+      const existing = Object.values(elements).map(e => ({
+        x: e.x,
+        y: e.y,
+        w: e.width,
+        h: e.height
+      }));
+
+      function overlaps(x, y, w, h) {
+        for (const e of existing) {
+          if (x < e.x + e.w + padding &&
+              x + w + padding > e.x &&
+              y < e.y + e.h + padding &&
+              y + h + padding > e.y) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      // Try to find a spot row by row
+      let y = startY;
+      while (y < 10000) {
+        let x = startX;
+        while (x < maxX) {
+          if (!overlaps(x, y, width, height)) {
+            return { x, y };
+          }
+          x += stepX;
+        }
+        y += stepY;
+      }
+
+      return { x: startX, y: startY };
+    }
+
     // Handle image upload
     async function handleFiles(files, dropX, dropY) {
-      let offsetX = 0;
-      let offsetY = 0;
-      
       for (const file of files) {
         if (!file.type.startsWith('image/')) continue;
 
@@ -451,24 +492,20 @@
         }
 
         const id = 'el-' + nextId++;
-        const x = (dropX - panX) / scale + offsetX;
-        const y = (dropY - panY) / scale + offsetY;
+        const spot = findEmptySpot(width, height);
 
         elements[id] = {
           type: 'image',
           name: file.name,
           hash: hash,
-          x: x,
-          y: y,
+          x: spot.x,
+          y: spot.y,
           width: width,
           height: height
         };
 
         const el = createElement(id, elements[id]);
         canvas.appendChild(el);
-
-        offsetX += 30;
-        offsetY += 30;
       }
 
       saveLayout();
