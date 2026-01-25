@@ -7,11 +7,14 @@ A client-side webapp for arranging photos and text on an infinite canvas.
 - **Drag & drop images** onto the whiteboard (or use "Add Images" button)
 - **Add text elements** that scale with resize
 - **Drag** any element to reposition
+- **Multi-select** by dragging a rectangle on empty space, or Shift+click to add to selection
+- **Move multiple** selected elements together by dragging
 - **Resize** via corner handles when selected
-- **Delete** with × button or Delete/Backspace key
-- **Pan** by dragging on empty whiteboard space
+- **Delete** with × button or Delete/Backspace key (works on multi-selection)
+- **Pan** by holding Space and dragging, or middle-mouse drag
 - **Zoom** with scroll wheel
 - **Spread Out** button to automatically separate overlapping elements
+- **Grid layout** fills page horizontally (1600px wide) before wrapping to next row
 
 ## Storage
 

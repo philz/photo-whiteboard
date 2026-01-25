@@ -223,6 +223,20 @@
       border-radius: 10px;
       font-size: 24px;
     }
+    #selection-rect {
+      position: absolute;
+      border: 2px dashed #007bff;
+      background: rgba(0, 123, 255, 0.1);
+      pointer-events: none;
+      display: none;
+      z-index: 1000;
+    }
+    #whiteboard.panning {
+      cursor: grab;
+    }
+    #whiteboard.panning:active {
+      cursor: grabbing;
+    }
   </style>
 </head>
 <body>
@@ -239,6 +253,7 @@
   </div>
   <div id="whiteboard">
     <div id="canvas"></div>
+    <div id="selection-rect"></div>
   </div>
   <div id="drop-overlay">
     <div class="message">Drop images here</div>
@@ -256,7 +271,7 @@
 
     let elements = {}; // id -> element data
     let blobUrls = {}; // hash -> blob url
-    let selectedId = null;
+    let selectedIds = new Set(); // multi-selection support
     let dragState = null;
     let nextId = 1;
 
@@ -265,6 +280,14 @@
     let scale = 1;
     let isPanning = false;
     let panStart = { x: 0, y: 0 };
+
+    // Space key for panning
+    let spaceHeld = false;
+
+    // Selection rectangle
+    const selectionRect = document.getElementById('selection-rect');
+    let isSelecting = false;
+    let selectStart = { x: 0, y: 0 };
 
     // Hash function for image data
     async function hashBlob(blob) {
@@ -428,13 +451,29 @@
       }
     }
 
-    function selectElement(id) {
-      if (selectedId) {
-        const prev = canvas.querySelector(`[data-id="${selectedId}"]`);
-        if (prev) prev.classList.remove('selected');
+    function clearSelection() {
+      for (const id of selectedIds) {
+        const el = canvas.querySelector(`[data-id="${id}"]`);
+        if (el) el.classList.remove('selected');
       }
-      selectedId = id;
+      selectedIds.clear();
+    }
+
+    function selectElement(id, addToSelection = false) {
+      if (!addToSelection) {
+        clearSelection();
+      }
       if (id) {
+        selectedIds.add(id);
+        const el = canvas.querySelector(`[data-id="${id}"]`);
+        if (el) el.classList.add('selected');
+      }
+    }
+
+    function selectMultiple(ids) {
+      clearSelection();
+      for (const id of ids) {
+        selectedIds.add(id);
         const el = canvas.querySelector(`[data-id="${id}"]`);
         if (el) el.classList.add('selected');
       }
@@ -444,7 +483,17 @@
       delete elements[id];
       const el = canvas.querySelector(`[data-id="${id}"]`);
       if (el) el.remove();
-      if (selectedId === id) selectedId = null;
+      selectedIds.delete(id);
+      saveLayout();
+    }
+
+    function deleteSelected() {
+      for (const id of selectedIds) {
+        delete elements[id];
+        const el = canvas.querySelector(`[data-id="${id}"]`);
+        if (el) el.remove();
+      }
+      selectedIds.clear();
       saveLayout();
     }
 
@@ -457,13 +506,16 @@
     }
 
     // Find empty spot for new element, optionally including pending elements
+    // Uses a grid layout that fills a page-sized area (roughly 1600x1200)
     function findEmptySpot(width, height, pendingElements = []) {
       const padding = 20;
       const startX = 50;
       const startY = 50;
-      const maxX = 2000;
-      const stepX = 50;
-      const stepY = 50;
+      // Page-like dimensions - fill horizontally first
+      const pageWidth = 1600;
+      const pageHeight = 10000; // extend vertically as needed
+      const stepX = 20; // finer grid for better packing
+      const stepY = 20;
 
       // Include both existing elements AND pending elements from current batch
       const existing = [
@@ -481,11 +533,11 @@
         return false;
       }
 
-      // Try to find a spot row by row
+      // Try to find a spot - fill left to right, then top to bottom
       let y = startY;
-      while (y < 10000) {
+      while (y < pageHeight) {
         let x = startX;
-        while (x < maxX) {
+        while (x + width <= pageWidth) {
           if (!overlaps(x, y, width, height)) {
             return { x, y };
           }
@@ -698,15 +750,18 @@
 
     // Mouse events for dragging/resizing
     canvas.addEventListener('mousedown', (e) => {
+      // Space+click = pan, don't handle elements
+      if (spaceHeld) return;
+
       const el = e.target.closest('.element');
       
       if (el) {
         const id = el.dataset.id;
-        selectElement(id);
-        
         const handle = e.target.dataset.handle;
+        
         if (handle) {
-          // Start resize
+          // Start resize (only for single selection)
+          selectElement(id);
           dragState = {
             type: 'resize',
             id: id,
@@ -719,28 +774,54 @@
             origH: elements[id].height
           };
         } else if (!e.target.classList.contains('text-content')) {
-          // Start drag
+          // Shift+click adds to selection
+          if (e.shiftKey) {
+            if (selectedIds.has(id)) {
+              // Deselect if already selected
+              selectedIds.delete(id);
+              el.classList.remove('selected');
+            } else {
+              selectElement(id, true);
+            }
+          } else if (!selectedIds.has(id)) {
+            // Click on unselected element - select only it
+            selectElement(id);
+          }
+          // Start drag (for all selected elements)
+          const origPositions = {};
+          for (const selId of selectedIds) {
+            origPositions[selId] = { x: elements[selId].x, y: elements[selId].y };
+          }
           dragState = {
             type: 'drag',
-            id: id,
             startX: e.clientX,
             startY: e.clientY,
-            origX: elements[id].x,
-            origY: elements[id].y
+            origPositions: origPositions
           };
         }
         e.preventDefault();
-      } else {
-        selectElement(null);
       }
     });
 
-    // Pan with middle mouse or when clicking on empty space
+    // Pan with middle mouse, space+drag, or selection rectangle
     whiteboard.addEventListener('mousedown', (e) => {
       if (e.target === whiteboard || e.target === canvas) {
-        if (e.button === 1 || (e.button === 0 && e.target === whiteboard)) {
+        if (e.button === 1 || spaceHeld) {
+          // Middle mouse or space+click = pan
           isPanning = true;
           panStart = { x: e.clientX - panX, y: e.clientY - panY };
+          e.preventDefault();
+        } else if (e.button === 0) {
+          // Left click on empty space = start selection rectangle
+          clearSelection();
+          isSelecting = true;
+          const rect = whiteboard.getBoundingClientRect();
+          selectStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+          selectionRect.style.left = selectStart.x + 'px';
+          selectionRect.style.top = selectStart.y + 'px';
+          selectionRect.style.width = '0px';
+          selectionRect.style.height = '0px';
+          selectionRect.style.display = 'block';
           e.preventDefault();
         }
       }
@@ -750,14 +831,25 @@
       if (dragState) {
         const dx = (e.clientX - dragState.startX) / scale;
         const dy = (e.clientY - dragState.startY) / scale;
-        const el = canvas.querySelector(`[data-id="${dragState.id}"]`);
-        const data = elements[dragState.id];
 
         if (dragState.type === 'drag') {
-          data.x = dragState.origX + dx;
-          data.y = dragState.origY + dy;
-          el.style.transform = `translate(${data.x}px, ${data.y}px)`;
+          // Move all selected elements
+          for (const id of selectedIds) {
+            const data = elements[id];
+            const orig = dragState.origPositions[id];
+            if (orig) {
+              data.x = orig.x + dx;
+              data.y = orig.y + dy;
+              const el = canvas.querySelector(`[data-id="${id}"]`);
+              if (el) {
+                el.style.transform = `translate(${data.x}px, ${data.y}px)`;
+              }
+            }
+          }
         } else if (dragState.type === 'resize') {
+          const el = canvas.querySelector(`[data-id="${dragState.id}"]`);
+          const data = elements[dragState.id];
+          
           let newX = dragState.origX;
           let newY = dragState.origY;
           let newW = dragState.origW;
@@ -803,9 +895,25 @@
         panY = e.clientY - panStart.y;
         updateTransform();
       }
+
+      if (isSelecting) {
+        const rect = whiteboard.getBoundingClientRect();
+        const currentX = e.clientX - rect.left;
+        const currentY = e.clientY - rect.top;
+        
+        const left = Math.min(selectStart.x, currentX);
+        const top = Math.min(selectStart.y, currentY);
+        const width = Math.abs(currentX - selectStart.x);
+        const height = Math.abs(currentY - selectStart.y);
+        
+        selectionRect.style.left = left + 'px';
+        selectionRect.style.top = top + 'px';
+        selectionRect.style.width = width + 'px';
+        selectionRect.style.height = height + 'px';
+      }
     });
 
-    document.addEventListener('mouseup', () => {
+    document.addEventListener('mouseup', (e) => {
       if (dragState) {
         saveLayout();
         dragState = null;
@@ -813,6 +921,42 @@
       if (isPanning) {
         isPanning = false;
         saveLayout();
+      }
+      if (isSelecting) {
+        isSelecting = false;
+        selectionRect.style.display = 'none';
+        
+        // Find all elements within the selection rectangle
+        const rect = whiteboard.getBoundingClientRect();
+        const currentX = e.clientX - rect.left;
+        const currentY = e.clientY - rect.top;
+        
+        const selLeft = Math.min(selectStart.x, currentX);
+        const selTop = Math.min(selectStart.y, currentY);
+        const selRight = Math.max(selectStart.x, currentX);
+        const selBottom = Math.max(selectStart.y, currentY);
+        
+        // Convert screen coords to canvas coords
+        const canvasSelLeft = (selLeft - panX) / scale;
+        const canvasSelTop = (selTop - panY) / scale;
+        const canvasSelRight = (selRight - panX) / scale;
+        const canvasSelBottom = (selBottom - panY) / scale;
+        
+        const toSelect = [];
+        for (const [id, data] of Object.entries(elements)) {
+          // Check if element intersects with selection
+          const elLeft = data.x;
+          const elTop = data.y;
+          const elRight = data.x + data.width;
+          const elBottom = data.y + data.height;
+          
+          if (elLeft < canvasSelRight && elRight > canvasSelLeft &&
+              elTop < canvasSelBottom && elBottom > canvasSelTop) {
+            toSelect.push(id);
+          }
+        }
+        
+        selectMultiple(toSelect);
       }
     });
 
@@ -837,15 +981,32 @@
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
+      // Space for panning
+      if (e.code === 'Space' && !e.target.classList.contains('text-content')) {
+        if (!spaceHeld) {
+          spaceHeld = true;
+          whiteboard.classList.add('panning');
+        }
+        e.preventDefault();
+        return;
+      }
+
       if (e.target.classList.contains('text-content')) return;
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedId) {
-          deleteElement(selectedId);
+        if (selectedIds.size > 0) {
+          deleteSelected();
         }
       }
       if (e.key === 'Escape') {
-        selectElement(null);
+        clearSelection();
+      }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        spaceHeld = false;
+        whiteboard.classList.remove('panning');
       }
     });
 
