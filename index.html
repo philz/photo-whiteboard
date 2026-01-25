@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Photo Whiteboard</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      overflow: hidden;
+      background: #1a1a1a;
+    }
+    #toolbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 50px;
+      background: #2d2d2d;
+      display: flex;
+      align-items: center;
+      padding: 0 15px;
+      gap: 10px;
+      z-index: 1000;
+      border-bottom: 1px solid #444;
+    }
+    #toolbar button, #toolbar label {
+      background: #4a4a4a;
+      color: #fff;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    #toolbar button:hover, #toolbar label:hover {
+      background: #5a5a5a;
+    }
+    #toolbar input[type="file"] {
+      display: none;
+    }
+    #toolbar .spacer {
+      flex: 1;
+    }
+    #toolbar .info {
+      color: #888;
+      font-size: 12px;
+    }
+    #whiteboard {
+      position: absolute;
+      top: 50px;
+      left: 0;
+      width: 100%;
+      height: calc(100vh - 50px);
+      background: #f5f5f5;
+      background-image: 
+        linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px);
+      background-size: 20px 20px;
+      overflow: hidden;
+    }
+    #canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+    }
+    .element {
+      position: absolute;
+      cursor: move;
+      user-select: none;
+    }
+    .element.selected {
+      outline: 3px solid #007bff;
+      outline-offset: 2px;
+    }
+    .element .resize-handle {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      background: #007bff;
+      border: 2px solid #fff;
+      border-radius: 2px;
+      display: none;
+    }
+    .element.selected .resize-handle {
+      display: block;
+    }
+    .element .resize-handle.se {
+      right: -6px;
+      bottom: -6px;
+      cursor: se-resize;
+    }
+    .element .resize-handle.sw {
+      left: -6px;
+      bottom: -6px;
+      cursor: sw-resize;
+    }
+    .element .resize-handle.ne {
+      right: -6px;
+      top: -6px;
+      cursor: ne-resize;
+    }
+    .element .resize-handle.nw {
+      left: -6px;
+      top: -6px;
+      cursor: nw-resize;
+    }
+    .element .delete-btn {
+      position: absolute;
+      top: -12px;
+      right: -12px;
+      width: 24px;
+      height: 24px;
+      background: #dc3545;
+      color: #fff;
+      border: 2px solid #fff;
+      border-radius: 50%;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .element.selected .delete-btn {
+      display: flex;
+    }
+    .image-element img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .image-element .placeholder {
+      width: 100%;
+      height: 100%;
+      background: #ddd;
+      border: 2px dashed #999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #666;
+      font-size: 12px;
+      text-align: center;
+      padding: 10px;
+    }
+    .image-element .placeholder .name {
+      font-weight: bold;
+      margin-bottom: 5px;
+      word-break: break-all;
+    }
+    .text-element {
+      min-width: 100px;
+      min-height: 30px;
+      padding: 8px;
+      background: rgba(255,255,255,0.9);
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+    .text-element .text-content {
+      outline: none;
+      min-height: 20px;
+    }
+    .text-element.selected .text-content {
+      cursor: text;
+    }
+    #drop-overlay {
+      position: fixed;
+      top: 50px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0,123,255,0.3);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 999;
+      pointer-events: none;
+    }
+    #drop-overlay.active {
+      display: flex;
+    }
+    #drop-overlay .message {
+      background: #007bff;
+      color: #fff;
+      padding: 30px 60px;
+      border-radius: 10px;
+      font-size: 24px;
+    }
+  </style>
+</head>
+<body>
+  <div id="toolbar">
+    <label>
+      <input type="file" id="file-input" multiple accept="image/*">
+      📁 Add Images
+    </label>
+    <button id="add-text-btn">📝 Add Text</button>
+    <button id="clear-btn">🗑️ Clear All</button>
+    <div class="spacer"></div>
+    <span class="info" id="status">Drag images here or click Add Images</span>
+  </div>
+  <div id="whiteboard">
+    <div id="canvas"></div>
+  </div>
+  <div id="drop-overlay">
+    <div class="message">Drop images here</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const fileInput = document.getElementById('file-input');
+    const addTextBtn = document.getElementById('add-text-btn');
+    const clearBtn = document.getElementById('clear-btn');
+    const dropOverlay = document.getElementById('drop-overlay');
+    const statusEl = document.getElementById('status');
+    const whiteboard = document.getElementById('whiteboard');
+
+    let elements = {}; // id -> element data
+    let blobUrls = {}; // hash -> blob url
+    let selectedId = null;
+    let dragState = null;
+    let nextId = 1;
+
+    // Pan/zoom state
+    let panX = 0, panY = 0;
+    let scale = 1;
+    let isPanning = false;
+    let panStart = { x: 0, y: 0 };
+
+    // Hash function for image data
+    async function hashBlob(blob) {
+      const buffer = await blob.arrayBuffer();
+      const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    // Save layout to localStorage
+    function saveLayout() {
+      const data = {
+        elements: elements,
+        nextId: nextId,
+        pan: { x: panX, y: panY },
+        scale: scale
+      };
+      localStorage.setItem('whiteboard-layout', JSON.stringify(data));
+      updateStatus();
+    }
+
+    // Load layout from localStorage
+    function loadLayout() {
+      const saved = localStorage.getItem('whiteboard-layout');
+      if (saved) {
+        try {
+          const data = JSON.parse(saved);
+          elements = data.elements || {};
+          nextId = data.nextId || 1;
+          panX = data.pan?.x || 0;
+          panY = data.pan?.y || 0;
+          scale = data.scale || 1;
+          renderAllElements();
+          updateTransform();
+        } catch (e) {
+          console.error('Failed to load layout:', e);
+        }
+      }
+      updateStatus();
+    }
+
+    function updateStatus() {
+      const count = Object.keys(elements).length;
+      const imageCount = Object.values(elements).filter(e => e.type === 'image').length;
+      const textCount = Object.values(elements).filter(e => e.type === 'text').length;
+      const missingCount = Object.values(elements).filter(e => e.type === 'image' && !blobUrls[e.hash]).length;
+      
+      let status = `${imageCount} images, ${textCount} text elements`;
+      if (missingCount > 0) {
+        status += ` (${missingCount} missing - re-upload)`;
+      }
+      statusEl.textContent = status;
+    }
+
+    function updateTransform() {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+    }
+
+    // Create DOM element for an item
+    function createElement(id, data) {
+      const el = document.createElement('div');
+      el.className = `element ${data.type}-element`;
+      el.dataset.id = id;
+      el.style.left = data.x + 'px';
+      el.style.top = data.y + 'px';
+      el.style.width = data.width + 'px';
+      el.style.height = data.height + 'px';
+
+      if (data.type === 'image') {
+        if (blobUrls[data.hash]) {
+          const img = document.createElement('img');
+          img.src = blobUrls[data.hash];
+          img.draggable = false;
+          el.appendChild(img);
+        } else {
+          const placeholder = document.createElement('div');
+          placeholder.className = 'placeholder';
+          placeholder.innerHTML = `<div class="name">${data.name || 'Unknown'}</div><div>Re-upload image</div>`;
+          el.appendChild(placeholder);
+        }
+      } else if (data.type === 'text') {
+        const textContent = document.createElement('div');
+        textContent.className = 'text-content';
+        textContent.contentEditable = true;
+        textContent.innerHTML = data.text || 'Double-click to edit';
+        textContent.addEventListener('input', () => {
+          elements[id].text = textContent.innerHTML;
+          saveLayout();
+        });
+        textContent.addEventListener('mousedown', (e) => e.stopPropagation());
+        el.appendChild(textContent);
+      }
+
+      // Resize handles
+      ['nw', 'ne', 'sw', 'se'].forEach(pos => {
+        const handle = document.createElement('div');
+        handle.className = `resize-handle ${pos}`;
+        handle.dataset.handle = pos;
+        el.appendChild(handle);
+      });
+
+      // Delete button
+      const deleteBtn = document.createElement('div');
+      deleteBtn.className = 'delete-btn';
+      deleteBtn.textContent = '×';
+      deleteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteElement(id);
+      });
+      el.appendChild(deleteBtn);
+
+      return el;
+    }
+
+    function renderAllElements() {
+      canvas.innerHTML = '';
+      for (const [id, data] of Object.entries(elements)) {
+        const el = createElement(id, data);
+        canvas.appendChild(el);
+      }
+    }
+
+    function selectElement(id) {
+      if (selectedId) {
+        const prev = canvas.querySelector(`[data-id="${selectedId}"]`);
+        if (prev) prev.classList.remove('selected');
+      }
+      selectedId = id;
+      if (id) {
+        const el = canvas.querySelector(`[data-id="${id}"]`);
+        if (el) el.classList.add('selected');
+      }
+    }
+
+    function deleteElement(id) {
+      delete elements[id];
+      const el = canvas.querySelector(`[data-id="${id}"]`);
+      if (el) el.remove();
+      if (selectedId === id) selectedId = null;
+      saveLayout();
+    }
+
+    // Handle image upload
+    async function handleFiles(files, dropX, dropY) {
+      let offsetX = 0;
+      let offsetY = 0;
+      
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+
+        const hash = await hashBlob(file);
+        const blobUrl = URL.createObjectURL(file);
+        blobUrls[hash] = blobUrl;
+
+        // Get image dimensions
+        const img = new Image();
+        await new Promise((resolve) => {
+          img.onload = resolve;
+          img.src = blobUrl;
+        });
+
+        // Scale down if too large
+        let width = img.naturalWidth;
+        let height = img.naturalHeight;
+        const maxSize = 400;
+        if (width > maxSize || height > maxSize) {
+          const ratio = Math.min(maxSize / width, maxSize / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+
+        // Check if this hash already exists
+        const existingId = Object.entries(elements).find(([id, e]) => e.hash === hash)?.[0];
+        if (existingId) {
+          // Update existing element with new blob URL
+          const el = canvas.querySelector(`[data-id="${existingId}"]`);
+          if (el) {
+            const placeholder = el.querySelector('.placeholder');
+            if (placeholder) {
+              placeholder.remove();
+              const imgEl = document.createElement('img');
+              imgEl.src = blobUrl;
+              imgEl.draggable = false;
+              el.insertBefore(imgEl, el.firstChild);
+            }
+          }
+          continue;
+        }
+
+        const id = 'el-' + nextId++;
+        const x = (dropX - panX) / scale + offsetX;
+        const y = (dropY - panY) / scale + offsetY;
+
+        elements[id] = {
+          type: 'image',
+          name: file.name,
+          hash: hash,
+          x: x,
+          y: y,
+          width: width,
+          height: height
+        };
+
+        const el = createElement(id, elements[id]);
+        canvas.appendChild(el);
+
+        offsetX += 30;
+        offsetY += 30;
+      }
+
+      saveLayout();
+    }
+
+    function addTextElement() {
+      const id = 'el-' + nextId++;
+      const x = (whiteboard.clientWidth / 2 - panX) / scale - 75;
+      const y = (whiteboard.clientHeight / 2 - panY) / scale - 20;
+
+      elements[id] = {
+        type: 'text',
+        text: 'Double-click to edit',
+        x: x,
+        y: y,
+        width: 150,
+        height: 40
+      };
+
+      const el = createElement(id, elements[id]);
+      canvas.appendChild(el);
+      selectElement(id);
+      saveLayout();
+    }
+
+    // Event handlers
+    fileInput.addEventListener('change', (e) => {
+      handleFiles(e.target.files, 100, 100);
+      fileInput.value = '';
+    });
+
+    addTextBtn.addEventListener('click', addTextElement);
+
+    clearBtn.addEventListener('click', () => {
+      if (confirm('Clear all elements?')) {
+        elements = {};
+        blobUrls = {};
+        selectedId = null;
+        nextId = 1;
+        canvas.innerHTML = '';
+        saveLayout();
+      }
+    });
+
+    // Drag and drop
+    document.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropOverlay.classList.add('active');
+    });
+
+    document.addEventListener('dragleave', (e) => {
+      if (e.target === document.body || !document.body.contains(e.relatedTarget)) {
+        dropOverlay.classList.remove('active');
+      }
+    });
+
+    document.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropOverlay.classList.remove('active');
+      if (e.dataTransfer.files.length > 0) {
+        handleFiles(e.dataTransfer.files, e.clientX, e.clientY - 50);
+      }
+    });
+
+    // Mouse events for dragging/resizing
+    canvas.addEventListener('mousedown', (e) => {
+      const el = e.target.closest('.element');
+      
+      if (el) {
+        const id = el.dataset.id;
+        selectElement(id);
+        
+        const handle = e.target.dataset.handle;
+        if (handle) {
+          // Start resize
+          dragState = {
+            type: 'resize',
+            id: id,
+            handle: handle,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: elements[id].x,
+            origY: elements[id].y,
+            origW: elements[id].width,
+            origH: elements[id].height
+          };
+        } else if (!e.target.classList.contains('text-content')) {
+          // Start drag
+          dragState = {
+            type: 'drag',
+            id: id,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: elements[id].x,
+            origY: elements[id].y
+          };
+        }
+        e.preventDefault();
+      } else {
+        selectElement(null);
+      }
+    });
+
+    // Pan with middle mouse or when clicking on empty space
+    whiteboard.addEventListener('mousedown', (e) => {
+      if (e.target === whiteboard || e.target === canvas) {
+        if (e.button === 1 || (e.button === 0 && e.target === whiteboard)) {
+          isPanning = true;
+          panStart = { x: e.clientX - panX, y: e.clientY - panY };
+          e.preventDefault();
+        }
+      }
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (dragState) {
+        const dx = (e.clientX - dragState.startX) / scale;
+        const dy = (e.clientY - dragState.startY) / scale;
+        const el = canvas.querySelector(`[data-id="${dragState.id}"]`);
+        const data = elements[dragState.id];
+
+        if (dragState.type === 'drag') {
+          data.x = dragState.origX + dx;
+          data.y = dragState.origY + dy;
+          el.style.left = data.x + 'px';
+          el.style.top = data.y + 'px';
+        } else if (dragState.type === 'resize') {
+          let newX = dragState.origX;
+          let newY = dragState.origY;
+          let newW = dragState.origW;
+          let newH = dragState.origH;
+
+          if (dragState.handle.includes('e')) {
+            newW = Math.max(50, dragState.origW + dx);
+          }
+          if (dragState.handle.includes('w')) {
+            newW = Math.max(50, dragState.origW - dx);
+            newX = dragState.origX + dragState.origW - newW;
+          }
+          if (dragState.handle.includes('s')) {
+            newH = Math.max(30, dragState.origH + dy);
+          }
+          if (dragState.handle.includes('n')) {
+            newH = Math.max(30, dragState.origH - dy);
+            newY = dragState.origY + dragState.origH - newH;
+          }
+
+          data.x = newX;
+          data.y = newY;
+          data.width = newW;
+          data.height = newH;
+
+          el.style.left = newX + 'px';
+          el.style.top = newY + 'px';
+          el.style.width = newW + 'px';
+          el.style.height = newH + 'px';
+        }
+      }
+
+      if (isPanning) {
+        panX = e.clientX - panStart.x;
+        panY = e.clientY - panStart.y;
+        updateTransform();
+      }
+    });
+
+    document.addEventListener('mouseup', () => {
+      if (dragState) {
+        saveLayout();
+        dragState = null;
+      }
+      if (isPanning) {
+        isPanning = false;
+        saveLayout();
+      }
+    });
+
+    // Zoom with scroll
+    whiteboard.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = whiteboard.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const delta = e.deltaY > 0 ? 0.9 : 1.1;
+      const newScale = Math.min(3, Math.max(0.1, scale * delta));
+
+      // Adjust pan to zoom toward mouse
+      panX = mouseX - (mouseX - panX) * (newScale / scale);
+      panY = mouseY - (mouseY - panY) * (newScale / scale);
+      scale = newScale;
+
+      updateTransform();
+      saveLayout();
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (e.target.classList.contains('text-content')) return;
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedId) {
+          deleteElement(selectedId);
+        }
+      }
+      if (e.key === 'Escape') {
+        selectElement(null);
+      }
+    });
+
+    // Initialize
+    loadLayout();
+  </script>
+</body>
+</html>
