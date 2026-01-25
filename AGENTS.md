@@ -11,6 +11,7 @@ A client-side webapp for arranging photos and text on an infinite canvas.
 - **Delete** with × button or Delete/Backspace key
 - **Pan** by dragging on empty whiteboard space
 - **Zoom** with scroll wheel
+- **Spread Out** button to automatically separate overlapping elements
 
 ## Storage
 
