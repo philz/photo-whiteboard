@@ -185,10 +185,17 @@
       background: rgba(255,255,255,0.9);
       border: 1px solid #ccc;
       border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
     .text-element .text-content {
       outline: none;
-      min-height: 20px;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
     .text-element.selected .text-content {
       cursor: text;
@@ -379,6 +386,9 @@
         textContent.className = 'text-content';
         textContent.contentEditable = true;
         textContent.innerHTML = data.text || 'Double-click to edit';
+        // Scale font based on height (base height 40px = 16px font)
+        const fontSize = Math.max(12, Math.round((data.height / 40) * 16));
+        textContent.style.fontSize = fontSize + 'px';
         textContent.addEventListener('input', () => {
           elements[id].text = textContent.innerHTML;
           saveLayout();
@@ -689,6 +699,15 @@
           el.style.transform = `translate(${newX}px, ${newY}px)`;
           el.style.width = newW + 'px';
           el.style.height = newH + 'px';
+          
+          // Update font size for text elements
+          if (data.type === 'text') {
+            const textContent = el.querySelector('.text-content');
+            if (textContent) {
+              const fontSize = Math.max(12, Math.round((newH / 40) * 16));
+              textContent.style.fontSize = fontSize + 'px';
+            }
+          }
         }
       }
 
